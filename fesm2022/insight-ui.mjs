@@ -2596,12 +2596,19 @@ class IInput {
         this.disabled = input(false, ...(ngDevMode ? [{ debugName: "disabled" }] : /* istanbul ignore next */ []));
         this.value = input(null, ...(ngDevMode ? [{ debugName: "value" }] : /* istanbul ignore next */ []));
         this.inputRef = viewChild.required('inputRef');
-        this._internalValue = null;
+        // Internal state driven by the ControlValueAccessor (writeValue / setDisabledState)
+        // must live in signals: computed()/templates only re-run when a *signal* dependency
+        // changes, so a plain field read from inside a computed() silently goes stale after
+        // its first evaluation. Using signal() here keeps effectiveValue()/isDisabled()
+        // correctly reactive whether the value comes from the `value`/`disabled` inputs or
+        // from an ngModel/formControl driving this component through the CVA methods.
+        this._internalValue = signal(null, ...(ngDevMode ? [{ debugName: "_internalValue" }] : /* istanbul ignore next */ []));
+        this._cvaDisabled = signal(false, ...(ngDevMode ? [{ debugName: "_cvaDisabled" }] : /* istanbul ignore next */ []));
         this.effectiveValue = computed(() => {
             const externalValue = this.value();
-            return externalValue !== null ? externalValue : this._internalValue;
+            return externalValue !== null ? externalValue : this._internalValue();
         }, ...(ngDevMode ? [{ debugName: "effectiveValue" }] : /* istanbul ignore next */ []));
-        this.isDisabled = false;
+        this.isDisabled = computed(() => this.disabled() || this._cvaDisabled(), ...(ngDevMode ? [{ debugName: "isDisabled" }] : /* istanbul ignore next */ []));
         this.onChange = () => { };
         this.onTouched = () => { };
         this.prepends = computed(() => {
@@ -2616,21 +2623,9 @@ class IInput {
                 return [];
             return Array.isArray(app) ? app : [app];
         }, ...(ngDevMode ? [{ debugName: "appends" }] : /* istanbul ignore next */ []));
-        effect(() => {
-            const extDisabled = this.disabled();
-            if (extDisabled !== this.isDisabled) {
-                this.isDisabled = extDisabled;
-            }
-        });
-        effect(() => {
-            const extValue = this.value();
-            if (extValue !== null && extValue !== this._internalValue) {
-                this._internalValue = extValue;
-            }
-        });
     }
     writeValue(value) {
-        this._internalValue = value ?? '';
+        this._internalValue.set(value ?? '');
     }
     registerOnChange(fn) {
         this.onChange = fn;
@@ -2639,19 +2634,19 @@ class IInput {
         this.onTouched = fn;
     }
     setDisabledState(isDisabled) {
-        this.isDisabled = isDisabled;
+        this._cvaDisabled.set(isDisabled);
     }
     handleInput(event) {
         const target = event.target;
-        this._internalValue = target.value;
-        this.onChange(this._internalValue);
+        this._internalValue.set(target.value);
+        this.onChange(target.value);
     }
     handleBlur() {
         this.onTouched();
     }
     handleHostClick(event) {
         const inputRefEl = this.inputRef();
-        if (this.isDisabled || !inputRefEl) {
+        if (this.isDisabled() || !inputRefEl) {
             return;
         }
         const target = event.target;
@@ -2674,7 +2669,7 @@ class IInput {
       #inputRef
       [attr.aria-invalid]="invalid() ? 'true' : null"
       [attr.autocomplete]="autocomplete() || null"
-      [disabled]="isDisabled"
+      [disabled]="isDisabled()"
       [iInputMask]="mask()"
       [autoDefault]="autoDefault()"
       [placeholder]="placeholder()"
@@ -2700,7 +2695,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "21.2.18", ngImpo
       #inputRef
       [attr.aria-invalid]="invalid() ? 'true' : null"
       [attr.autocomplete]="autocomplete() || null"
-      [disabled]="isDisabled"
+      [disabled]="isDisabled()"
       [iInputMask]="mask()"
       [autoDefault]="autoDefault()"
       [placeholder]="placeholder()"
@@ -2721,21 +2716,13 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "21.2.18", ngImpo
                         }
                     ]
                 }]
-        }], ctorParameters: () => [], propDecorators: { type: [{ type: i0.Input, args: [{ isSignal: true, alias: "type", required: false }] }], placeholder: [{ type: i0.Input, args: [{ isSignal: true, alias: "placeholder", required: false }] }], autocomplete: [{ type: i0.Input, args: [{ isSignal: true, alias: "autocomplete", required: false }] }], readonly: [{ type: i0.Input, args: [{ isSignal: true, alias: "readonly", required: false }] }], invalid: [{ type: i0.Input, args: [{ isSignal: true, alias: "invalid", required: false }] }], mask: [{ type: i0.Input, args: [{ isSignal: true, alias: "mask", required: false }] }], autoDefault: [{ type: i0.Input, args: [{ isSignal: true, alias: "autoDefault", required: false }] }], prepend: [{ type: i0.Input, args: [{ isSignal: true, alias: "prepend", required: false }] }], append: [{ type: i0.Input, args: [{ isSignal: true, alias: "append", required: false }] }], disabled: [{ type: i0.Input, args: [{ isSignal: true, alias: "disabled", required: false }] }], value: [{ type: i0.Input, args: [{ isSignal: true, alias: "value", required: false }] }], inputRef: [{ type: i0.ViewChild, args: ['inputRef', { isSignal: true }] }], handleHostClick: [{
+        }], propDecorators: { type: [{ type: i0.Input, args: [{ isSignal: true, alias: "type", required: false }] }], placeholder: [{ type: i0.Input, args: [{ isSignal: true, alias: "placeholder", required: false }] }], autocomplete: [{ type: i0.Input, args: [{ isSignal: true, alias: "autocomplete", required: false }] }], readonly: [{ type: i0.Input, args: [{ isSignal: true, alias: "readonly", required: false }] }], invalid: [{ type: i0.Input, args: [{ isSignal: true, alias: "invalid", required: false }] }], mask: [{ type: i0.Input, args: [{ isSignal: true, alias: "mask", required: false }] }], autoDefault: [{ type: i0.Input, args: [{ isSignal: true, alias: "autoDefault", required: false }] }], prepend: [{ type: i0.Input, args: [{ isSignal: true, alias: "prepend", required: false }] }], append: [{ type: i0.Input, args: [{ isSignal: true, alias: "append", required: false }] }], disabled: [{ type: i0.Input, args: [{ isSignal: true, alias: "disabled", required: false }] }], value: [{ type: i0.Input, args: [{ isSignal: true, alias: "value", required: false }] }], inputRef: [{ type: i0.ViewChild, args: ['inputRef', { isSignal: true }] }], handleHostClick: [{
                 type: HostListener,
                 args: ['click', ['$event']]
             }] } });
 class IFCInput {
-    get value() {
-        return this._value;
-    }
-    set value(v) {
-        this._value = v ?? '';
-        this.cdr.markForCheck();
-    }
     constructor() {
         this.innerInput = viewChild.required(IInput);
-        this.cdr = inject(ChangeDetectorRef);
         this.ngControl = inject(NgControl, { self: true, optional: true });
         this.formDir = inject(FormGroupDirective, { optional: true });
         this.label = input('', ...(ngDevMode ? [{ debugName: "label" }] : /* istanbul ignore next */ []));
@@ -2748,11 +2735,24 @@ class IFCInput {
         this.prepend = input(undefined, ...(ngDevMode ? [{ debugName: "prepend" }] : /* istanbul ignore next */ []));
         this.append = input(undefined, ...(ngDevMode ? [{ debugName: "append" }] : /* istanbul ignore next */ []));
         this.errorMessage = input(undefined, ...(ngDevMode ? [{ debugName: "errorMessage" }] : /* istanbul ignore next */ []));
-        this._value = null;
-        this.isDisabled = false;
+        // All CVA-driven / form-driven state lives in signals rather than plain fields with
+        // manual ChangeDetectorRef.markForCheck() calls. That old pattern was fragile: any
+        // computed() that only read plain (non-signal) fields or plain AbstractControl
+        // properties (invalid/dirty/touched) never re-evaluated after its first run, because
+        // computed() only invalidates when a tracked *signal* dependency changes.
+        this._value = signal(null, ...(ngDevMode ? [{ debugName: "_value" }] : /* istanbul ignore next */ []));
+        this._cvaDisabled = signal(false, ...(ngDevMode ? [{ debugName: "_cvaDisabled" }] : /* istanbul ignore next */ []));
+        // Bumped whenever something outside of writeValue/handleInnerInput could affect
+        // validity/errors (form submit, this control's blur, or the control's own
+        // statusChanges), so controlInvalid()/resolvedErrorText() have a real signal
+        // dependency to react to instead of silently going stale.
+        this._formVersion = signal(0, ...(ngDevMode ? [{ debugName: "_formVersion" }] : /* istanbul ignore next */ []));
+        this.value = computed(() => this._value(), ...(ngDevMode ? [{ debugName: "value" }] : /* istanbul ignore next */ []));
+        this.isDisabled = computed(() => this._cvaDisabled(), ...(ngDevMode ? [{ debugName: "isDisabled" }] : /* istanbul ignore next */ []));
         this.onChange = () => { };
         this.onTouched = () => { };
         this.controlInvalid = computed(() => {
+            this._formVersion();
             const c = this.ngControl?.control;
             if (!c)
                 return false;
@@ -2762,22 +2762,34 @@ class IFCInput {
             return c.invalid && (c.dirty || c.touched);
         }, ...(ngDevMode ? [{ debugName: "controlInvalid" }] : /* istanbul ignore next */ []));
         this.required = computed(() => isControlRequired(this.ngControl, this.errorMessage()), ...(ngDevMode ? [{ debugName: "required" }] : /* istanbul ignore next */ []));
-        this.resolvedErrorText = computed(() => resolveControlErrorMessage(this.ngControl, this.label(), this.errorMessage()), ...(ngDevMode ? [{ debugName: "resolvedErrorText" }] : /* istanbul ignore next */ []));
+        this.resolvedErrorText = computed(() => {
+            this._formVersion();
+            return resolveControlErrorMessage(this.ngControl, this.label(), this.errorMessage());
+        }, ...(ngDevMode ? [{ debugName: "resolvedErrorText" }] : /* istanbul ignore next */ []));
         if (this.ngControl) {
             this.ngControl.valueAccessor = this;
         }
         if (this.formDir) {
             this.submitSub = this.formDir.ngSubmit.subscribe(() => {
-                this.cdr.markForCheck();
+                this._formVersion.update((v) => v + 1);
             });
         }
+        effect((onCleanup) => {
+            const control = this.ngControl?.control;
+            if (!control)
+                return;
+            const sub = control.statusChanges.subscribe(() => {
+                this._formVersion.update((v) => v + 1);
+            });
+            onCleanup(() => sub.unsubscribe());
+        });
     }
     ngOnDestroy() {
         this.submitSub?.unsubscribe();
+        this.statusSub?.unsubscribe();
     }
     writeValue(v) {
-        this._value = v ?? '';
-        this.cdr.markForCheck();
+        this._value.set(v ?? '');
     }
     registerOnChange(fn) {
         this.onChange = fn;
@@ -2786,24 +2798,22 @@ class IFCInput {
         this.onTouched = fn;
     }
     setDisabledState(isDisabled) {
-        this.isDisabled = isDisabled;
-        this.cdr.markForCheck();
+        this._cvaDisabled.set(isDisabled);
     }
     handleInnerInput(event) {
         const target = event.target;
         const v = target?.value ?? '';
-        this._value = v;
-        this.onChange(this._value);
-        this.cdr.markForCheck();
+        this._value.set(v);
+        this.onChange(v);
     }
     handleInnerBlur() {
         this.onTouched();
-        this.cdr.markForCheck();
+        this._formVersion.update((v) => v + 1);
     }
     focusInnerInput() {
         const inner = this.innerInput();
         const inputRefEl = inner?.inputRef();
-        if (!this.isDisabled && inputRefEl) {
+        if (!this.isDisabled() && inputRefEl) {
             inputRefEl.nativeElement.focus();
         }
     }
@@ -2820,7 +2830,7 @@ class IFCInput {
     <i-input
       [append]="append()"
       [autocomplete]="autocomplete()"
-      [disabled]="isDisabled"
+      [disabled]="isDisabled()"
       [invalid]="controlInvalid()"
       [mask]="mask()"
       [autoDefault]="autoDefault()"
@@ -2828,7 +2838,7 @@ class IFCInput {
       [prepend]="prepend()"
       [readonly]="readonly()"
       [type]="type()"
-      [value]="value"
+      [value]="value()"
       (blur)="handleInnerBlur()"
       (input)="handleInnerInput($event)" />
 
@@ -2856,7 +2866,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "21.2.18", ngImpo
     <i-input
       [append]="append()"
       [autocomplete]="autocomplete()"
-      [disabled]="isDisabled"
+      [disabled]="isDisabled()"
       [invalid]="controlInvalid()"
       [mask]="mask()"
       [autoDefault]="autoDefault()"
@@ -2864,7 +2874,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "21.2.18", ngImpo
       [prepend]="prepend()"
       [readonly]="readonly()"
       [type]="type()"
-      [value]="value"
+      [value]="value()"
       (blur)="handleInnerBlur()"
       (input)="handleInnerInput($event)" />
 

@@ -275,9 +275,9 @@ declare class IInput implements ControlValueAccessor {
     value: _angular_core.InputSignal<string | null>;
     inputRef: _angular_core.Signal<ElementRef<HTMLInputElement>>;
     private _internalValue;
+    private _cvaDisabled;
     effectiveValue: _angular_core.Signal<string | null>;
-    isDisabled: boolean;
-    constructor();
+    isDisabled: _angular_core.Signal<boolean>;
     private onChange;
     private onTouched;
     prepends: _angular_core.Signal<IInputAddons[]>;
@@ -294,10 +294,10 @@ declare class IInput implements ControlValueAccessor {
 }
 declare class IFCInput implements ControlValueAccessor, OnDestroy {
     innerInput: _angular_core.Signal<IInput>;
-    private readonly cdr;
     private readonly ngControl;
     private readonly formDir;
     private submitSub?;
+    private statusSub?;
     label: _angular_core.InputSignal<string>;
     placeholder: _angular_core.InputSignal<string>;
     autocomplete: _angular_core.InputSignal<string | undefined>;
@@ -309,9 +309,10 @@ declare class IFCInput implements ControlValueAccessor, OnDestroy {
     append: _angular_core.InputSignal<IInputAddons | IInputAddons[] | undefined>;
     errorMessage: _angular_core.InputSignal<IFormControlErrorMessage | undefined>;
     private _value;
-    get value(): string | null;
-    set value(v: string | null);
-    isDisabled: boolean;
+    private _cvaDisabled;
+    private _formVersion;
+    value: _angular_core.Signal<string | null>;
+    isDisabled: _angular_core.Signal<boolean>;
     private onChange;
     private onTouched;
     constructor();
