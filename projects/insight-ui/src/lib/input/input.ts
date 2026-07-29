@@ -1,7 +1,6 @@
 import { formatDate } from '@angular/common';
 import {
   ChangeDetectionStrategy,
-  ChangeDetectorRef,
   Component,
   computed,
   Directive,
@@ -13,6 +12,7 @@ import {
   input,
   NgModule,
   OnDestroy,
+  signal,
   viewChild
 } from '@angular/core';
 import { ControlValueAccessor, FormGroupDirective, NG_VALUE_ACCESSOR, NgControl } from '@angular/forms';
@@ -1599,7 +1599,7 @@ export class IInputMaskDirective {
       #inputRef
       [attr.aria-invalid]="invalid() ? 'true' : null"
       [attr.autocomplete]="autocomplete() || null"
-      [disabled]="isDisabled"
+      [disabled]="isDisabled()"
       [iInputMask]="mask()"
       [autoDefault]="autoDefault()"
       [placeholder]="placeholder()"
@@ -1637,30 +1637,21 @@ export class IInput implements ControlValueAccessor {
 
   inputRef = viewChild.required<ElementRef<HTMLInputElement>>('inputRef');
 
-  private _internalValue: string | null = null;
+  // Internal state driven by the ControlValueAccessor (writeValue / setDisabledState)
+  // must live in signals: computed()/templates only re-run when a *signal* dependency
+  // changes, so a plain field read from inside a computed() silently goes stale after
+  // its first evaluation. Using signal() here keeps effectiveValue()/isDisabled()
+  // correctly reactive whether the value comes from the `value`/`disabled` inputs or
+  // from an ngModel/formControl driving this component through the CVA methods.
+  private _internalValue = signal<string | null>(null);
+  private _cvaDisabled = signal(false);
 
   effectiveValue = computed(() => {
     const externalValue = this.value();
-    return externalValue !== null ? externalValue : this._internalValue;
+    return externalValue !== null ? externalValue : this._internalValue();
   });
 
-  isDisabled = false;
-
-  constructor() {
-    effect(() => {
-      const extDisabled = this.disabled();
-      if (extDisabled !== this.isDisabled) {
-        this.isDisabled = extDisabled;
-      }
-    });
-
-    effect(() => {
-      const extValue = this.value();
-      if (extValue !== null && extValue !== this._internalValue) {
-        this._internalValue = extValue;
-      }
-    });
-  }
+  isDisabled = computed(() => this.disabled() || this._cvaDisabled());
 
   private onChange: (value: any) => void = () => {};
 
@@ -1679,7 +1670,7 @@ export class IInput implements ControlValueAccessor {
   });
 
   writeValue(value: any): void {
-    this._internalValue = value ?? '';
+    this._internalValue.set(value ?? '');
   }
 
   registerOnChange(fn: any): void {
@@ -1691,13 +1682,13 @@ export class IInput implements ControlValueAccessor {
   }
 
   setDisabledState(isDisabled: boolean): void {
-    this.isDisabled = isDisabled;
+    this._cvaDisabled.set(isDisabled);
   }
 
   handleInput(event: Event): void {
     const target = event.target as HTMLInputElement;
-    this._internalValue = target.value;
-    this.onChange(this._internalValue);
+    this._internalValue.set(target.value);
+    this.onChange(target.value);
   }
 
   handleBlur(): void {
@@ -1707,7 +1698,7 @@ export class IInput implements ControlValueAccessor {
   @HostListener('click', ['$event'])
   handleHostClick(event: MouseEvent): void {
     const inputRefEl = this.inputRef();
-    if (this.isDisabled || !inputRefEl) {
+    if (this.isDisabled() || !inputRefEl) {
       return;
     }
 
@@ -1737,7 +1728,7 @@ export class IInput implements ControlValueAccessor {
     <i-input
       [append]="append()"
       [autocomplete]="autocomplete()"
-      [disabled]="isDisabled"
+      [disabled]="isDisabled()"
       [invalid]="controlInvalid()"
       [mask]="mask()"
       [autoDefault]="autoDefault()"
@@ -1745,7 +1736,7 @@ export class IInput implements ControlValueAccessor {
       [prepend]="prepend()"
       [readonly]="readonly()"
       [type]="type()"
-      [value]="value"
+      [value]="value()"
       (blur)="handleInnerBlur()"
       (input)="handleInnerInput($event)" />
 
@@ -1759,12 +1750,11 @@ export class IInput implements ControlValueAccessor {
 export class IFCInput implements ControlValueAccessor, OnDestroy {
   innerInput = viewChild.required(IInput);
 
-  private readonly cdr = inject(ChangeDetectorRef);
-
   private readonly ngControl = inject(NgControl, { self: true, optional: true });
   private readonly formDir = inject(FormGroupDirective, { optional: true });
 
   private submitSub?: Subscription;
+  private statusSub?: Subscription;
 
   label = input('');
   placeholder = input('');
@@ -1777,17 +1767,22 @@ export class IFCInput implements ControlValueAccessor, OnDestroy {
   append = input<IInputAddons | IInputAddons[] | IInputAddonLoading | undefined>(undefined);
   errorMessage = input<IFormControlErrorMessage | undefined>(undefined);
 
-  private _value: string | null = null;
+  // All CVA-driven / form-driven state lives in signals rather than plain fields with
+  // manual ChangeDetectorRef.markForCheck() calls. That old pattern was fragile: any
+  // computed() that only read plain (non-signal) fields or plain AbstractControl
+  // properties (invalid/dirty/touched) never re-evaluated after its first run, because
+  // computed() only invalidates when a tracked *signal* dependency changes.
+  private _value = signal<string | null>(null);
+  private _cvaDisabled = signal(false);
 
-  get value(): string | null {
-    return this._value;
-  }
-  set value(v: string | null) {
-    this._value = v ?? '';
-    this.cdr.markForCheck();
-  }
+  // Bumped whenever something outside of writeValue/handleInnerInput could affect
+  // validity/errors (form submit, this control's blur, or the control's own
+  // statusChanges), so controlInvalid()/resolvedErrorText() have a real signal
+  // dependency to react to instead of silently going stale.
+  private _formVersion = signal(0);
 
-  isDisabled = false;
+  value = computed(() => this._value());
+  isDisabled = computed(() => this._cvaDisabled());
 
   private onChange: (v: any) => void = () => {};
 
@@ -1800,18 +1795,29 @@ export class IFCInput implements ControlValueAccessor, OnDestroy {
 
     if (this.formDir) {
       this.submitSub = this.formDir.ngSubmit.subscribe(() => {
-        this.cdr.markForCheck();
+        this._formVersion.update((v) => v + 1);
       });
     }
+
+    effect((onCleanup) => {
+      const control = this.ngControl?.control;
+      if (!control) return;
+
+      const sub = control.statusChanges.subscribe(() => {
+        this._formVersion.update((v) => v + 1);
+      });
+
+      onCleanup(() => sub.unsubscribe());
+    });
   }
 
   ngOnDestroy(): void {
     this.submitSub?.unsubscribe();
+    this.statusSub?.unsubscribe();
   }
 
   writeValue(v: any): void {
-    this._value = v ?? '';
-    this.cdr.markForCheck();
+    this._value.set(v ?? '');
   }
 
   registerOnChange(fn: any): void {
@@ -1823,32 +1829,32 @@ export class IFCInput implements ControlValueAccessor, OnDestroy {
   }
 
   setDisabledState(isDisabled: boolean): void {
-    this.isDisabled = isDisabled;
-    this.cdr.markForCheck();
+    this._cvaDisabled.set(isDisabled);
   }
 
   handleInnerInput(event: Event): void {
     const target = event.target as HTMLInputElement | null;
     const v = target?.value ?? '';
-    this._value = v;
-    this.onChange(this._value);
-    this.cdr.markForCheck();
+    this._value.set(v);
+    this.onChange(v);
   }
 
   handleInnerBlur(): void {
     this.onTouched();
-    this.cdr.markForCheck();
+    this._formVersion.update((v) => v + 1);
   }
 
   focusInnerInput(): void {
     const inner = this.innerInput();
     const inputRefEl = inner?.inputRef();
-    if (!this.isDisabled && inputRefEl) {
+    if (!this.isDisabled() && inputRefEl) {
       inputRefEl.nativeElement.focus();
     }
   }
 
   controlInvalid = computed(() => {
+    this._formVersion();
+
     const c = this.ngControl?.control;
     if (!c) return false;
 
@@ -1861,7 +1867,10 @@ export class IFCInput implements ControlValueAccessor, OnDestroy {
 
   required = computed(() => isControlRequired(this.ngControl, this.errorMessage()));
 
-  resolvedErrorText = computed(() => resolveControlErrorMessage(this.ngControl, this.label(), this.errorMessage()));
+  resolvedErrorText = computed(() => {
+    this._formVersion();
+    return resolveControlErrorMessage(this.ngControl, this.label(), this.errorMessage());
+  });
 }
 
 @NgModule({
